@@ -1,5 +1,6 @@
 # VM test for modules/memory.nix: three stand-in apps
 # with 300 MB each, one on screen, one out of sight, one out of sight but busy.
+# A program inside the one on screen has a group of its own, as in kitty.
 # Then a program without a window suddenly wants 800 MB.
 #   nix build .#checks.x86_64-linux.memory
 { pkgs, kernelPackages }:
@@ -27,12 +28,16 @@ pkgs.testers.runNixOSTest {
     app = "import time\nb = bytearray(b'idle app memory ') * (300 << 16)\nwhile True:\n    BUSY\n    time.sleep(0.5)"
     machine.succeed("cat > /run/idle.py <<'P'\n" + app.replace("BUSY", "pass") + "\nP")
     machine.succeed("cat > /run/busy.py <<'P'\n" + app.replace("BUSY", "sum(b[::4096])") + "\nP")
-    for name, program in (("used", "idle"), ("hidden", "idle"), ("busy", "busy")):
-        machine.succeed(f"systemd-run --slice=app.slice --unit={name} python3 /run/{program}.py")
+    # Like kitty: what runs in the terminal is its child, but in another group than its window.
+    inside = "import subprocess\nsubprocess.Popen('exec systemd-run --scope --slice=app.slice --unit=inside python3 /run/small.py', shell=True)\n"
+    machine.succeed("cat > /run/used.py <<'P'\n" + inside + app.replace("BUSY", "pass") + "\nP")
+    machine.succeed("cat > /run/small.py <<'P'\n" + app.replace("300", "120").replace("BUSY", "pass") + "\nP")
+    for name, program in (("used", "used"), ("hidden", "idle"), ("busy", "busy")):
+        machine.succeed(f"systemd-run -E PATH=/run/current-system/sw/bin --slice=app.slice --unit={name} python3 /run/{program}.py")
     machine.sleep(4)
 
-    def anon(name):
-        return int(machine.succeed(f"awk '/^anon /{{print int($2/1048576)}}' /sys/fs/cgroup/app.slice/{name}.service/memory.stat"))
+    def anon(name, kind="service"):
+        return int(machine.succeed(f"awk '/^anon /{{print int($2/1048576)}}' /sys/fs/cgroup/app.slice/{name}.{kind}/memory.stat"))
 
     cached = "awk '/^Cached/{print int($2/1024)}' /proc/meminfo"
     before = int(machine.succeed(cached))
@@ -41,6 +46,11 @@ pkgs.testers.runNixOSTest {
     machine.sleep(8)
     print("at first:", anon("used"), anon("hidden"), anon("busy"))
     assert int(machine.succeed("cat /sys/fs/cgroup/app.slice/used.service/memory.low")) > 500 << 20, "the app in use is not protected"
+    low = int(machine.succeed("cat /sys/fs/cgroup/app.slice/inside.scope/memory.low"))
+    print("inside the app in use:", anon("inside", "scope"), "MB, protected", low >> 20)
+    assert low > 500 << 20, "what runs inside the app in use is not protected"
+    half = int(machine.succeed("awk '/MemTotal/{print $2 * 1024 / 2}' /proc/meminfo"))
+    assert int(machine.succeed("cat /sys/fs/cgroup/app.slice/memory.low")) <= half + (4 << 20), "together they protect too much"
     grow = "import time\nb = bytearray()\nfor i in range(16):\n    b += bytes([i + 1]) * (50 << 20)\n    time.sleep(1)\ntime.sleep(999)"
     machine.succeed("cat > /run/grow.py <<'P'\n" + grow + "\nP\nsystemd-run --slice=app.slice --unit=grow python3 /run/grow.py")
     rooms, waited = set(), machine.succeed("awk '/some/{print $5}' /proc/pressure/memory").strip()
@@ -56,6 +66,7 @@ pkgs.testers.runNixOSTest {
     after = int(machine.succeed(cached))
     print(f"RESULT used {used} hidden {hidden} busy {busy} MB, cache {before} -> {after}")
     assert used > 290, "the app in use lost memory"
+    assert anon("inside", "scope") > 110, "what runs inside the app in use lost memory"
     assert hidden < 100, "the hidden app was not squeezed"
     assert busy > 200, "a busy app was squeezed over and over"
     assert after > before - 40, "file cache was dropped"

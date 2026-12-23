@@ -79,7 +79,13 @@ startup() {
 }
 
 if [ -n "${FAVORITES:-}" ]; then favorites; else startup; fi | awk -F'\t' -v store="$store/" -v closure="$closure" -v limit=$((limit * 1024)) '
-  function key(name) {sub(/^[^-]*-/,"",name); sub(/-[0-9][^-]*/,"",name); return name}
+  # The name without its version: from the first part that starts with a digit on, every
+  # part with a digit in it goes (0.2.53-nightly.10, 0-unstable-2026-12-01); -lib stays.
+  function key(name,   part,n,i,version,out) {
+    n=split(name,part,"-")
+    for (i=2;i<=n;i++) {if (part[i] ~ /^[0-9]/) version=1; if (!version || part[i] !~ /[0-9]/) out=out "-" part[i]}
+    return out
+  }
   BEGIN {n=split(closure,all,"\n"); for (i=1;i<=n;i++) {name=all[i]; sub(/.*\//,"",name); now[key(name)]=all[i]; here[all[i]]=1}}
   {
     path=$3; rest=substr(path,length(store)+1); top=rest; sub(/\/.*/,"",top)

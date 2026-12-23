@@ -99,7 +99,7 @@ program  opens  cold  at boot  size KB  read KB  first s  path
 
 When you logged in comes from the system log. If it isn't there, a pause of 6 seconds without new files counts as the login screen waiting for you.
 
-**After an update** a file has a new path, because Nix puts the hash and version in it. The list looks for the same name in the current system and uses that if the file exists there.
+**After an update** a file has a new path, because Nix puts the hash and version in it. The list looks for the same name in the current system and uses that if the file exists there. Versions like `0.2.53-nightly.10` or `0-unstable-2026-12-01` count as versions too.
 
 Within a step, the files are sorted by where they lie on the drive (`FIEMAP`). That happens while learning, not during the start, because finding out where a file lies means reading too.
 

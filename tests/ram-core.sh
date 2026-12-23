@@ -31,6 +31,15 @@ mkdir -p "$store/aaaa-mesa-26.3-lib/lib" "$store/bbbb-mesa-26.4-lib/lib"; echo x
 row greeter 1 1 1 1 9 "$store/aaaa-mesa-26.3-lib/lib/gl.so" >>"$logs/files-2026-01-02-bbbb.tsv"
 is "after an update, the new version takes the old one's place" \
   "$(STORE=$store CLOSURE="$store/bbbb-mesa-26.4-lib" bash -euo pipefail "$learn" "$logs" | grep -c "bbbb-mesa-26.4-lib/lib/gl.so$")" 1
+# Version numbers come in many shapes. The parts of a package (-lib, -bin) are no version.
+follows() { # old new
+  rm -rf "$T/v"; mkdir -p "$T/v/aaaa-$1" "$T/v/bbbb-$2" "$T/vlogs"; echo old >"$T/v/aaaa-$1/f"; echo new >"$T/v/bbbb-$2/f"
+  row greeter 1 1 1 1 9 "$T/v/aaaa-$1/f" >"$T/vlogs/files-2026-01-02-bbbb.tsv"
+  STORE=$T/v CLOSURE="$T/v/bbbb-$2" bash -euo pipefail "$learn" "$T/vlogs" | cut -f2
+}
+is "a nightly follows the next nightly" "$(follows browser-0.2.53-nightly.9 browser-0.2.53-nightly.10)" "$T/v/bbbb-browser-0.2.53-nightly.10/f"
+is "a date follows the next date" "$(follows tool-0-unstable-2026-11-30 tool-0-unstable-2026-12-01)" "$T/v/bbbb-tool-0-unstable-2026-12-01/f"
+is "but one part never becomes another" "$(follows mesa-26.3-lib mesa-26.4-bin)" "$T/v/aaaa-mesa-26.3-lib/f"
 
 # Nothing new opened for a while: that is the login screen waiting for you.
 two=$T/two; mkdir -p "$two"

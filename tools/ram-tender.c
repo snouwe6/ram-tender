@@ -3,6 +3,8 @@
 //
 //   what you use      is protected: the focused app's memory goes last
 //                     (Windows and iOS rank memory by importance; here: memory.low)
+//                     A program inside a terminal counts with the terminal, also when
+//                     it has a memory group of its own, as in kitty
 //   what you can't see is squeezed into zram after a while, a little at a time
 //                     (macOS's compressor, Android's cached apps; here: memory.reclaim)
 //   how much          is decided by feedback, not a fixed number: an app that stalls,
@@ -48,7 +50,12 @@ struct app {
   long long cpu, size, surge; // CPU time so far; memory last time; growth without a quiet minute
   double busy, grew, told; // share of a core; last time it grew; last time squeezing it was logged
   const char *state;
+  double born;            // when we first saw it
+  int own, host;          // it has a window itself; else the process with the window it runs in
 };
+// The windows there are now.
+static struct { int pid, visible, focused; char label[32]; } shown[APPS];
+static int shows;
 // Watched but not touched: they belong to the system.
 static struct { const char *path, *label; long long size, surge; double grew; } outside[] = {
   {"/sys/fs/cgroup/machine.slice", "a virtual machine", -1, 0, 0},
@@ -125,6 +132,7 @@ static struct app *app_named(const char *name, double t) {
   }
   memset(spare, 0, sizeof *spare);
   snprintf(spare->name, sizeof spare->name, "%s", name);
+  spare->born = t;
   spare->seen = t; // new: starting up counts as being used
   return spare;
 }
@@ -146,18 +154,58 @@ static void window(const char *json, size_t length, double t) {
   if (!a) return;
   char *id = strstr(one, "\"app_id\":\"");
   if (id) snprintf(a->label, sizeof a->label, "%.*s", (int)strcspn(id + 10, "\"\\\t"), id + 10);
+  a->own = 1;
   a->visible |= strstr(one, "\"visible\":true") != NULL;
+  if (shows < APPS) {
+    shown[shows].pid = atoi(pid + 6);
+    shown[shows].visible = strstr(one, "\"visible\":true") != NULL;
+    shown[shows].focused = strstr(one, "\"focused\":true") != NULL;
+    snprintf(shown[shows++].label, sizeof shown->label, "%.31s", a->label);
+  }
   if (strstr(one, "\"focused\":true")) {
     a->focused = 1;
     fullscreen = strstr(one, "\"fullscreen\":true") != NULL;
   }
 }
+
+// ── Programs that run inside a window of another group ───────────────────────
+static int parent(int pid) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/stat", pid);
+  char *stat = slurp(NULL, path), *end = stat ? strrchr(stat, ')') : NULL; // a name may hold anything
+  return end && strlen(end) > 4 ? atoi(end + 4) : 0;
+}
+// kitty gives what runs in it a group of its own, so the window's group says nothing about
+// it. Its family does: go up from its first process until one has a window.
+static void find_host(struct app *a) {
+  char dir[900];
+  snprintf(dir, sizeof dir, "%s/%s", slice, a->name);
+  char *first = slurp(dir, "cgroup.procs");
+  int pid = first ? atoi(first) : 0;
+  for (int up = 0; pid > 1 && up < 12; up++, pid = parent(pid))
+    for (int i = 0; i < shows; i++)
+      if (shown[i].pid == pid) {
+        a->host = pid;
+        snprintf(a->label, sizeof a->label, "in %s", shown[i].label);
+        return;
+      }
+}
+static void with_hosts(double t) {
+  for (int i = 0; i < count; i++) {
+    struct app *a = &apps[i];
+    if (!a->name[0] || a->own) continue;
+    if (!a->host && t - a->born < 60) find_host(a); // later nothing changes: a child has one parent
+    for (int w = 0; a->host && w < shows; w++)
+      if (shown[w].pid == a->host) a->visible |= shown[w].visible, a->focused |= shown[w].focused;
+  }
+}
+
 static void windows(const char *line, double t) {
   for (int i = 0; i < count; i++) {
     if (apps[i].visible) apps[i].seen = t;
-    apps[i].visible = apps[i].focused = 0;
+    apps[i].visible = apps[i].focused = apps[i].own = 0;
   }
-  fullscreen = 0;
+  fullscreen = shows = 0;
   int depth = 0, quoted = 0;
   const char *start = NULL;
   for (const char *p = line; *p; p++) {
@@ -168,6 +216,7 @@ static void windows(const char *line, double t) {
     else if (*p == '{' && ++depth == 2) start = p;
     else if (*p == '}' && depth-- == 2 && start) window(start, p - start + 1, t);
   }
+  with_hosts(t);
 }
 
 static int follow(pid_t *child) {
@@ -249,6 +298,7 @@ static void measure(double t) {
     outside[i].size = size;
   }
   for (int i = 0; i < count; i++) if (!apps[i].here) memset(&apps[i], 0, sizeof apps[i]);
+  with_hosts(t); // something new may have started without a new window
 }
 
 static void set_low(const char *dir, long long bytes) {
@@ -258,7 +308,7 @@ static void set_low(const char *dir, long long bytes) {
 }
 
 static void protect(long long total) {
-  long long sum = 0;
+  long long sum = 0, front = 0;
   for (int i = 0; i < count; i++) {
     struct app *a = &apps[i];
     if (!a->here) continue;
@@ -267,8 +317,10 @@ static void protect(long long total) {
     // The focused app, with its cache, up to half the RAM; others on screen a bit.
     long long want = a->focused ? total / 2 : a->visible ? 256LL * MB : 0;
     if (want != a->low) set_low(dir, want), a->low = want;
-    sum += want;
+    if (a->focused) front = want; // a terminal and what runs in it share one half
+    else sum += want;
   }
+  sum += front;
   static long long before = -1;
   if (sum != before) set_low(slice, before = sum); // a child can't have more than its parent
 }

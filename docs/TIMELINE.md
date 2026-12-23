@@ -26,6 +26,13 @@ How this came to be. It grew inside a private NixOS configuration; the times are
 | 13:49 | The first start with all of it. *Login screen: 20.7 s. A browser opens in 4.0 s instead of 15.7* |
 | Afternoon | Published here |
 
+## 24 December 2026
+
+| Time | What happened |
+|---|---|
+| 01:25 | A program running inside kitty has a memory group of its own, so it was not protected while its window was in front. Now it counts with the window it runs in |
+| 01:35 | Favorites didn't follow an update from `nightly.9` to `nightly.10`, and the old version was made ready instead. Now they do |
+
 ## Next
 
 - Learning the favorites from use, instead of naming them yourself.
