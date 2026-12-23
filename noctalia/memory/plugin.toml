@@ -1,0 +1,26 @@
+# Memory without mystery: a gauge on the bar, and a pop-up that says who holds
+# what and why. Reads /proc, zram and ram-tender's notes; starts no programs.
+id = "snouwe/memory"
+name = "Memory Pressure"
+version = "2.0.0"
+plugin_api = 43
+author = "snouwe"
+license = "MIT"
+icon = "cpu-2"
+description = "What apps really use, what can be given back at once, and why."
+tags = ["bar", "panel", "system"]
+
+[[service]]
+id = "sampler"
+entry = "sampler.luau"
+
+[[widget]]
+id = "pressure"
+entry = "widget.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 640
+height = "content"
+max_height = 640
